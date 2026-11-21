@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use console::style;
 use dialoguer::{Confirm, FuzzySelect};
 use tabled::settings::object::Rows;
@@ -50,11 +50,11 @@ pub fn close(db: &Db, mux: &dyn Multiplexer, query: Option<&str>) -> Result<()> 
     let orphaned_sessions: Vec<&Session> = all_sessions
         .iter()
         .filter(|s| {
-            is_repo_session(&repo.name, &s.name)
+            mux.is_repo_session(&repo.name, &s.name)
                 && !non_bare.iter().any(|wt| {
                     let branch = extract_branch_name(wt.branch.as_deref());
                     let sn = SessionName::new(&repo.name, &branch);
-                    s.name == sn.as_zellij_name() || s.name == sn.as_tmux_name()
+                    s.name == mux.session_name(&sn)
                 })
         })
         .collect();
@@ -100,9 +100,7 @@ pub fn close(db: &Db, mux: &dyn Multiplexer, query: Option<&str>) -> Result<()> 
         } => {
             // Kill session (best-effort — may not exist).
             let sn = SessionName::new(&repo.name, branch);
-            // Try both name formats; ignore errors since the session may not exist.
-            let _ = mux.kill_session(&sn.as_zellij_name());
-            let _ = mux.kill_session(&sn.as_tmux_name());
+            let _ = mux.kill_session(&mux.session_name(&sn));
 
             // Remove worktree (force if directory is missing).
             match git::worktree_remove(&repo.path, worktree_path) {
@@ -154,7 +152,10 @@ pub fn prune(
                 }
                 Ok(_) => {}
                 Err(e) => {
-                    eprintln!("{}", style(format!("Failed to prune '{}': {e}", repo.name)).red());
+                    eprintln!(
+                        "{}",
+                        style(format!("Failed to prune '{}': {e}", repo.name)).red()
+                    );
                 }
             }
         }
@@ -264,9 +265,8 @@ fn prune_repo(
     for wt in &stale {
         let branch = extract_branch_name(wt.branch.as_deref());
         let sn = SessionName::new(&repo.name, &branch);
-        // Best-effort: the session may not exist, and we try both name formats.
-        let _ = mux.kill_session(&sn.as_zellij_name());
-        let _ = mux.kill_session(&sn.as_tmux_name());
+        // Best-effort: the session may not exist.
+        let _ = mux.kill_session(&mux.session_name(&sn));
     }
 
     git::worktree_prune(&repo.path)?;
@@ -345,7 +345,10 @@ fn prune_merged(mux: &dyn Multiplexer, repo: &Repo) -> Result<MergedOutcome> {
     // on failure (e.g. offline) the merged tier still works; only gone detection
     // may be stale.
     if let Err(e) = git::fetch_all(&repo.path) {
-        eprintln!("{}", style(format!("[{}] warning: fetch failed: {e:#}", repo.name)).yellow());
+        eprintln!(
+            "{}",
+            style(format!("[{}] warning: fetch failed: {e:#}", repo.name)).yellow()
+        );
     }
 
     let base = git::resolve_base_branch(&repo.path)?;
@@ -447,7 +450,10 @@ fn prune_merged(mux: &dyn Multiplexer, repo: &Repo) -> Result<MergedOutcome> {
     }
 
     if !remove_merged && !remove_gone {
-        println!("{}", style(format!("[{}] skipped merged-branch removal.", repo.name)).dim());
+        println!(
+            "{}",
+            style(format!("[{}] skipped merged-branch removal.", repo.name)).dim()
+        );
         return Ok(MergedOutcome::default());
     }
 
@@ -462,16 +468,18 @@ fn prune_merged(mux: &dyn Multiplexer, repo: &Repo) -> Result<MergedOutcome> {
             continue;
         }
 
-        // Best-effort: kill both session name forms.
+        // Best-effort: kill only this backend's canonical session.
         let sn = SessionName::new(&repo.name, branch);
-        let _ = mux.kill_session(&sn.as_zellij_name());
-        let _ = mux.kill_session(&sn.as_tmux_name());
+        let _ = mux.kill_session(&mux.session_name(&sn));
 
         // Remove the worktree WITHOUT --force: git refuses dirty/untracked
         // checkouts, which is exactly the safety guarantee we want. Keep and
         // report those rather than forcing; do not touch their branch.
         if let Err(e) = git::worktree_remove(&repo.path, &wt.path) {
-            eprintln!("{}", style(format!("[{}] kept '{branch}': {e:#}", repo.name)).yellow());
+            eprintln!(
+                "{}",
+                style(format!("[{}] kept '{branch}': {e:#}", repo.name)).yellow()
+            );
             outcome.kept_dirty += 1;
             continue;
         }
@@ -550,14 +558,6 @@ enum CloseAction {
     },
     /// Session exists but worktree is gone.
     OrphanedSession { session_name: String },
-}
-
-/// Returns true if `session_name` belongs to `repo`, in either the zellij
-/// (`repo/branch`) or tmux (`repo-branch`) naming convention.
-fn is_repo_session(repo: &str, session_name: &str) -> bool {
-    let zellij_prefix = format!("{}/", repo);
-    let tmux_prefix = format!("{}-", repo);
-    session_name.starts_with(&zellij_prefix) || session_name.starts_with(&tmux_prefix)
 }
 
 /// Extract a short branch name from a full ref or return a fallback.

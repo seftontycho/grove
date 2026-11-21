@@ -1,9 +1,9 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::multiplexer::{
-    load_template, render_template, Multiplexer, Session, SessionName, TemplateContext,
+    Multiplexer, Session, SessionName, TemplateContext, load_template, render_template,
 };
 
 /// Built-in default KDL layout template (3 tabs: shell, editor, opencode).
@@ -19,6 +19,10 @@ impl ZellijBackend {
 }
 
 impl Multiplexer for ZellijBackend {
+    fn session_name(&self, name: &SessionName) -> String {
+        name.as_zellij_name()
+    }
+
     fn create_session(&self, name: &SessionName, worktree_path: &Path, shell: &str) -> Result<()> {
         ensure_not_inside_zellij()?;
 

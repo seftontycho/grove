@@ -1,0 +1,5 @@
+[
+  { "name": "shell", "command": [{{ shell | tojson }}, "--login"] },
+  { "name": "editor", "command": ["nvim", "."] },
+  { "name": "opencode", "command": ["opencode"] }
+]

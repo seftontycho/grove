@@ -4,10 +4,11 @@ mod config;
 mod db;
 mod git;
 mod multiplexer;
+mod rex;
 mod tmux;
 mod zellij;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::Parser;
 
 use cli::{Cli, Cmd, ConfigCmd, RepoCmd, SessionCmd, TreeCmd};
@@ -31,11 +32,9 @@ fn main() -> Result<()> {
         },
         Cmd::Repo(sub) => match sub {
             RepoCmd::New { name, dir } => {
-                return cmd::repo::new(&db, &config, name, dir.as_deref())
+                return cmd::repo::new(&db, &config, name, dir.as_deref());
             }
-            RepoCmd::Migrate { name } => {
-                return cmd::repo::migrate(&db, name.as_deref())
-            }
+            RepoCmd::Migrate { name } => return cmd::repo::migrate(&db, name.as_deref()),
             RepoCmd::Add { path } => return cmd::repo::add(&db, path),
             RepoCmd::Rm { name } => return cmd::repo::rm(&db, name),
             RepoCmd::List => return cmd::repo::list(&db),
@@ -47,9 +46,13 @@ fn main() -> Result<()> {
     let mux: Box<dyn Multiplexer> = match config.multiplexer.resolve() {
         Some(ResolvedBackend::Zellij) => Box::new(zellij::ZellijBackend::new()),
         Some(ResolvedBackend::Tmux) => Box::new(tmux::TmuxBackend::new()),
+        Some(ResolvedBackend::Rex) => Box::new(rex::RexBackend::new(
+            config.rex_binary.as_deref(),
+            config.rex_client.as_deref(),
+        )?),
         None => bail!(
-            "No terminal multiplexer found. Install zellij or tmux, \
-             or set `multiplexer = \"zellij\"` / `multiplexer = \"tmux\"` in your grove config."
+            "No terminal multiplexer found. Install zellij, tmux or Rex, \
+             or set `multiplexer = \"zellij\"`, \"tmux\" or \"rex\" in your grove config."
         ),
     };
 
@@ -69,14 +72,7 @@ fn main() -> Result<()> {
                 all,
                 orphans,
                 merged,
-            } => cmd::tree::prune(
-                &db,
-                mux.as_ref(),
-                repo.as_deref(),
-                *all,
-                *orphans,
-                *merged,
-            ),
+            } => cmd::tree::prune(&db, mux.as_ref(), repo.as_deref(), *all, *orphans, *merged),
         },
         Cmd::Session(sub) => match sub {
             SessionCmd::List => cmd::session::list(mux.as_ref()),

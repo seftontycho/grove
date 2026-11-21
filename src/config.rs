@@ -55,9 +55,11 @@ pub enum MultiplexerBackend {
     Zellij,
     /// Use tmux.
     Tmux,
+    /// Use Rex's native client and session server.
+    Rex,
     /// Detect automatically: prefer the currently-running multiplexer
-    /// ($ZELLIJ / $TMUX env vars), then fall back to whichever binary is
-    /// found on $PATH first (zellij wins on a tie).
+    /// ($ZELLIJ / $TMUX, then native Rex), then fall back to binaries
+    /// on $PATH in zellij/tmux/rex order.
     #[default]
     Auto,
 }
@@ -69,6 +71,7 @@ impl MultiplexerBackend {
         match self {
             MultiplexerBackend::Zellij => Some(ResolvedBackend::Zellij),
             MultiplexerBackend::Tmux => Some(ResolvedBackend::Tmux),
+            MultiplexerBackend::Rex => Some(ResolvedBackend::Rex),
             MultiplexerBackend::Auto => {
                 // Prefer the currently-running multiplexer.
                 if std::env::var("ZELLIJ").is_ok() {
@@ -77,12 +80,21 @@ impl MultiplexerBackend {
                 if std::env::var("TMUX").is_ok() {
                     return Some(ResolvedBackend::Tmux);
                 }
+                // Check the terminal identity, not inherited Rex variables alone.
+                if std::env::var("TERM_PROGRAM").as_deref() == Ok("rex")
+                    && std::env::var_os("REX_BLOCK").is_some()
+                {
+                    return Some(ResolvedBackend::Rex);
+                }
                 // Fall back to whichever is on PATH.
                 if is_on_path("zellij") {
                     return Some(ResolvedBackend::Zellij);
                 }
                 if is_on_path("tmux") {
                     return Some(ResolvedBackend::Tmux);
+                }
+                if is_on_path("rex") {
+                    return Some(ResolvedBackend::Rex);
                 }
                 None
             }
@@ -95,6 +107,7 @@ impl fmt::Display for MultiplexerBackend {
         match self {
             MultiplexerBackend::Zellij => write!(f, "zellij"),
             MultiplexerBackend::Tmux => write!(f, "tmux"),
+            MultiplexerBackend::Rex => write!(f, "rex"),
             MultiplexerBackend::Auto => write!(f, "auto"),
         }
     }
@@ -105,6 +118,7 @@ impl fmt::Display for MultiplexerBackend {
 pub enum ResolvedBackend {
     Zellij,
     Tmux,
+    Rex,
 }
 
 fn is_on_path(binary: &str) -> bool {
@@ -126,6 +140,12 @@ pub struct Config {
     pub shell: Shell,
     #[serde(default)]
     pub multiplexer: MultiplexerBackend,
+    /// Optional Rex CLI path when it isn't on PATH or in REX_BIN_DIR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rex_binary: Option<PathBuf>,
+    /// Optional Rex app label/ID when several apps are connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rex_client: Option<String>,
     #[serde(default)]
     pub directories: BTreeMap<String, DirectoryEntry>,
 }
@@ -135,6 +155,8 @@ impl Default for Config {
         Self {
             shell: Shell::detect(),
             multiplexer: MultiplexerBackend::Auto,
+            rex_binary: None,
+            rex_client: None,
             directories: BTreeMap::new(),
         }
     }
@@ -249,4 +271,40 @@ pub fn data_dir() -> Result<PathBuf> {
 
 pub fn db_path() -> Result<PathBuf> {
     Ok(data_dir()?.join("grove.db"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rex_config_parses_and_resolves_explicitly() {
+        let config: Config = toml::from_str(
+            r#"
+shell = "fish"
+multiplexer = "rex"
+rex_binary = "/Applications/Rex CLI/rex"
+rex_client = "my-mac"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.multiplexer.resolve(), Some(ResolvedBackend::Rex));
+        assert_eq!(
+            config.rex_binary.as_deref(),
+            Some(Path::new("/Applications/Rex CLI/rex"))
+        );
+        assert_eq!(config.rex_client.as_deref(), Some("my-mac"));
+        assert_eq!(config.multiplexer.to_string(), "rex");
+    }
+
+    #[test]
+    fn existing_config_needs_no_new_fields() {
+        let config: Config = toml::from_str("shell = \"fish\"\nmultiplexer = \"zellij\"").unwrap();
+        assert_eq!(config.multiplexer.resolve(), Some(ResolvedBackend::Zellij));
+        assert!(config.rex_binary.is_none());
+        assert!(config.rex_client.is_none());
+        let saved = toml::to_string(&config).unwrap();
+        assert!(!saved.contains("rex_binary"));
+        assert!(!saved.contains("rex_client"));
+    }
 }

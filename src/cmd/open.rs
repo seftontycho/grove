@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use dialoguer::FuzzySelect;
 
 use crate::config::Config;
@@ -36,10 +36,7 @@ impl BranchSource {
 /// Output order: `[new]` first, then locals sorted alphabetically, then
 /// remotes sorted alphabetically. Any remote whose branch part shadows a
 /// local entry is omitted.
-fn build_picker_entries(
-    locals: &[String],
-    remote_refs: &[String],
-) -> Vec<(String, BranchSource)> {
+fn build_picker_entries(locals: &[String], remote_refs: &[String]) -> Vec<(String, BranchSource)> {
     let mut entries: Vec<(String, BranchSource)> = Vec::new();
 
     entries.push((
@@ -58,8 +55,7 @@ fn build_picker_entries(
         ));
     }
 
-    let local_set: std::collections::HashSet<&str> =
-        locals.iter().map(String::as_str).collect();
+    let local_set: std::collections::HashSet<&str> = locals.iter().map(String::as_str).collect();
 
     let mut sorted_remotes: Vec<&String> = remote_refs.iter().collect();
     sorted_remotes.sort();
@@ -110,9 +106,7 @@ fn resolve_branch_arg(repo: &Repo, arg: &str) -> Result<BranchSource> {
     let remote_refs = git::list_remote_branches(&repo.path)
         .context("Failed to list remote branches while resolving branch arg")?;
     if remote_refs.iter().any(|r| r == arg) {
-        let (_remote, branch) = arg
-            .split_once('/')
-            .expect("remote ref always contains '/'");
+        let (_remote, branch) = arg.split_once('/').expect("remote ref always contains '/'");
         // Mirror the picker's shadow rule: a local branch of the stripped
         // name is the canonical entry. `git worktree add -b feat <path>
         // origin/feat` would fail with "branch 'feat' already exists";
@@ -168,16 +162,10 @@ pub fn run(
 
     // If a session already exists, attach to it instead of creating a new one.
     let sessions = mux.list_sessions()?;
-    let exists = sessions
-        .iter()
-        .any(|s| s.name == session.as_zellij_name() || s.name == session.as_tmux_name());
+    let name = mux.session_name(&session);
+    let exists = sessions.iter().any(|s| s.name == name);
 
     if exists {
-        let name = if sessions.iter().any(|s| s.name == session.as_zellij_name()) {
-            session.as_zellij_name()
-        } else {
-            session.as_tmux_name()
-        };
         println!("Session '{session}' already exists, attaching...");
         return mux.attach_session(&name);
     }
@@ -577,7 +565,10 @@ mod tests {
             resolve_worktree_path(&repo, &BranchSource::New("staging".to_string())).unwrap();
 
         assert_eq!(resolved, target);
-        assert!(!created, "a registered worktree must be reused, not created");
+        assert!(
+            !created,
+            "a registered worktree must be reused, not created"
+        );
     }
 
     #[test]
@@ -653,8 +644,8 @@ mod tests {
         std::fs::create_dir_all(&foreign).unwrap();
         std::fs::write(foreign.join("important.txt"), "do not clobber").unwrap();
 
-        let err = resolve_worktree_path(&repo, &BranchSource::New("staging".to_string()))
-            .unwrap_err();
+        let err =
+            resolve_worktree_path(&repo, &BranchSource::New("staging".to_string())).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
             msg.contains("not a worktree of this repo"),
@@ -677,7 +668,10 @@ mod tests {
             resolve_worktree_path(&repo, &BranchSource::New("fresh".to_string())).unwrap();
 
         assert_eq!(resolved, path.join("fresh"));
-        assert!(created, "a brand-new branch with no directory should be created");
+        assert!(
+            created,
+            "a brand-new branch with no directory should be created"
+        );
         assert!(resolved.join(".git").exists(), "should be a real worktree");
     }
 

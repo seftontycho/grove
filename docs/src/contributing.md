@@ -42,6 +42,7 @@ src/
 ├── multiplexer.rs   # Multiplexer trait, SessionName, template rendering
 ├── zellij.rs        # Zellij backend implementation
 ├── tmux.rs          # tmux backend implementation
+├── rex.rs           # Rex CLI backend and native app session selection
 ├── git.rs           # Git operations (clone, worktree add/list/remove/prune)
 ├── db/
 │   ├── mod.rs       # Db struct, migrations, public API
@@ -58,7 +59,8 @@ src/
 
 templates/
 ├── zellij.kdl       # Default zellij layout (minijinja)
-└── tmux.sh          # Default tmux setup script (minijinja)
+├── tmux.sh          # Default tmux setup script (minijinja)
+└── rex.json         # Default Rex tabs as command argv arrays (minijinja)
 ```
 
 ## Adding a new multiplexer backend

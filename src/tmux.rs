@@ -1,9 +1,9 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::Path;
 use std::process::Command;
 
 use crate::multiplexer::{
-    load_template, render_template, Multiplexer, Session, SessionName, TemplateContext,
+    Multiplexer, Session, SessionName, TemplateContext, load_template, render_template,
 };
 
 /// Built-in default tmux layout template (3 windows: shell, editor, opencode).
@@ -19,6 +19,10 @@ impl TmuxBackend {
 }
 
 impl Multiplexer for TmuxBackend {
+    fn session_name(&self, name: &SessionName) -> String {
+        name.as_tmux_name()
+    }
+
     fn create_session(&self, name: &SessionName, worktree_path: &Path, shell: &str) -> Result<()> {
         let session_name = name.as_tmux_name();
 

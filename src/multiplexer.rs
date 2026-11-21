@@ -73,13 +73,20 @@ pub struct Session {
 
 /// Common interface for terminal multiplexer backends.
 pub trait Multiplexer {
+    /// Backend-specific identity used consistently for open and cleanup.
+    fn session_name(&self, name: &SessionName) -> String;
+
+    fn is_repo_session(&self, repo: &str, session_name: &str) -> bool {
+        session_name.starts_with(&self.session_name(&SessionName::new(repo, "")))
+    }
+
     /// Create a new session for the given worktree.
     fn create_session(&self, name: &SessionName, worktree_path: &Path, shell: &str) -> Result<()>;
 
     /// Return all currently active sessions.
     fn list_sessions(&self) -> Result<Vec<Session>>;
 
-    /// Attach the terminal to an existing session.
+    /// Attach the terminal, or select the session in a native client.
     fn attach_session(&self, name: &str) -> Result<()>;
 
     /// Destroy a session.

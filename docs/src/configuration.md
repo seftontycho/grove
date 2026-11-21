@@ -30,18 +30,41 @@ shell = "zsh"
 
 Which terminal multiplexer backend grove should use.
 
-- **Type:** string — `auto` | `zellij` | `tmux`
+- **Type:** string — `auto` | `zellij` | `tmux` | `rex`
 - **Default:** `auto`
 
 | Value | Behaviour |
 |-------|-----------|
-| `auto` | Prefer the currently-running multiplexer (`$ZELLIJ` / `$TMUX` env vars), then fall back to whichever binary is found on `$PATH` first (zellij wins on a tie) |
+| `auto` | Prefer enclosing Zellij/tmux, then native Rex (`TERM_PROGRAM=rex` and `REX_BLOCK`), then binaries on `$PATH` in Zellij/tmux/Rex order |
 | `zellij` | Always use zellij |
 | `tmux` | Always use tmux |
+| `rex` | Use a local Rex server and select sessions in the native app (requires Remote Control) |
 
 ```toml
 multiplexer = "tmux"
 ```
+
+### `rex_binary` and `rex_client`
+
+Optional top-level strings, used only by the Rex backend:
+
+```toml
+multiplexer = "rex"
+# rex_binary = "/absolute/path/to/rex"
+# rex_client = "my-mac"
+```
+
+`rex_binary` overrides CLI discovery through `REX_BIN_DIR` and `PATH`. Prefer
+a stable executable path rather than a versioned bundle if available.
+`rex_client` selects a connected app by its exact label or full ID. Without it
+(or `REX_CLIENT`), Grove requires exactly one connected app rather than guessing.
+The app must have Remote Control enabled. Grove pins subsequent CLI calls to
+the verified local Unix-socket endpoint; remote servers are refused because
+worktree paths are local.
+
+Rex session labels are `repo/branch`; commands target their stable IDs after
+lookup. Existing sessions are selected without recreating their tabs. Partial
+layout failures preserve the newly created session for inspection.
 
 ### `[directories]`
 
@@ -63,5 +86,11 @@ grove also looks for layout template overrides in the config directory:
 |------|---------|
 | `~/.config/grove/templates/zellij.kdl` | Custom zellij layout |
 | `~/.config/grove/templates/tmux.sh` | Custom tmux layout script |
+| `~/.config/grove/templates/rex.json` | Rex tabs: JSON array of `name`/`command` objects |
+
+Paths above use the common Linux config location. On macOS, use
+`~/Library/Application Support/grove/templates/`; `grove config show` reports
+the actual config directory. Rex commands are argv arrays (not shell strings);
+see the README's Rex example.
 
 See [Session Layout](./reference/layout.md) for full details.
