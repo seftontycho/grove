@@ -2,12 +2,23 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::multiplexer::{
     Multiplexer, Session, SessionName, TemplateContext, load_template, render_template,
 };
 
 const DEFAULT_LAYOUT: &str = include_str!("../templates/rex.json");
+
+/// Rex apps refuse navigation briefly after a keypress (e.g. the Enter that
+/// launched grove from a Rex terminal) or while another navigation runs.
+/// These refusals are transient, so `session.select` is retried for a while.
+const TRANSIENT_REFUSALS: &[&str] = &[
+    "person is typing",
+    "Another navigation is still in progress",
+];
+const SELECT_RETRY_DELAY: Duration = Duration::from_millis(250);
+const SELECT_RETRY_WINDOW: Duration = Duration::from_secs(5);
 
 /// Rex owns the terminals; "attach" selects a session in a connected native app.
 pub struct RexBackend {
@@ -133,17 +144,40 @@ impl RexBackend {
     }
 
     fn select(&self, client_id: &str, session_id: &str) -> Result<()> {
-        run(self.command().args([
-            "-C",
-            client_id,
-            "do",
-            "session.select",
-            "--args",
-            &serde_json::json!({ "session_id": session_id }).to_string(),
-            "--json",
-        ]))
-        .context("Could not show the session in Rex; enable Remote Control in Rex's settings")?;
-        Ok(())
+        let args = serde_json::json!({ "session_id": session_id }).to_string();
+        let deadline = Instant::now() + SELECT_RETRY_WINDOW;
+        loop {
+            let result = run(self.command().args([
+                "-C",
+                client_id,
+                "do",
+                "session.select",
+                "--args",
+                &args,
+                "--json",
+            ]));
+            let error = match result {
+                Ok(_) => return Ok(()),
+                Err(error) => error,
+            };
+            let message = error.to_string();
+            if TRANSIENT_REFUSALS.iter().any(|r| message.contains(r)) {
+                if Instant::now() < deadline {
+                    std::thread::sleep(SELECT_RETRY_DELAY);
+                    continue;
+                }
+                return Err(
+                    error.context("Rex kept refusing to show the session; switch to it in Rex")
+                );
+            }
+            // A refusal names its reason; anything else is likely Remote Control being off.
+            let hint = if message.contains("nothing was done") {
+                "Rex refused to show the session"
+            } else {
+                "Could not show the session in Rex; enable Remote Control in Rex's settings"
+            };
+            return Err(error.context(hint));
+        }
     }
 
     fn layout(&self, name: &SessionName, cwd: &Path, shell: &str) -> Result<Vec<Tab>> {
@@ -317,12 +351,17 @@ case " $* " in
     if [ "{fail}" = "true" ]; then echo 'tab failed' >&2; exit 1; fi
     printf '%s\n' '{{"window_id":"window:new","block_ids":["block:new"]}}' ;;
   *" new "*) printf '%s\n' '{{"session_id":"session:created","initial_windows":[]}}' ;;
-  *" do session.select "*) printf '%s\n' 'null' ;;
+  *" do session.select "*)
+    if [ -s '{errors}' ]; then
+      head -n 1 '{errors}' >&2; sed -i 1d '{errors}'; exit 1
+    fi
+    printf '%s\n' 'null' ;;
   *" kill "*) ;;
   *) echo 'unexpected command' >&2; exit 2 ;;
 esac
 "#,
                 log = log.display(),
+                errors = dir.path().join("select_errors").display(),
                 fail = fail_editor,
             );
             std::fs::write(&binary, script).unwrap();
@@ -335,7 +374,36 @@ esac
         }
 
         fn backend(&self) -> RexBackend {
-            RexBackend::new(Some(&self.binary), Some("app:test")).unwrap()
+            // A script written just now can be briefly "busy" (ETXTBSY) while another
+            // test thread's fork still holds its write descriptor; retry the first run.
+            for _ in 0..100 {
+                match RexBackend::new(Some(&self.binary), Some("app:test")) {
+                    Err(e)
+                        if e.chain().any(|c| {
+                            c.downcast_ref::<std::io::Error>()
+                                .is_some_and(|io| io.raw_os_error() == Some(26))
+                        }) =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    result => return result.unwrap(),
+                }
+            }
+            panic!("fake rex stayed busy");
+        }
+
+        /// Make the next `session.select` calls fail, one stderr line each.
+        fn fail_selects(&self, errors: &[&str]) {
+            let mut text = errors.join("\n");
+            text.push('\n');
+            std::fs::write(self._dir.path().join("select_errors"), text).unwrap();
+        }
+
+        fn selects(&self) -> usize {
+            self.calls()
+                .iter()
+                .filter(|a| a.contains(&"session.select".into()))
+                .count()
         }
 
         fn calls(&self) -> Vec<Vec<String>> {
@@ -398,6 +466,43 @@ esac
         );
         assert!(backend.is_repo_session("repo", "repo/feat/auth"));
         assert!(!backend.is_repo_session("rep", "repo/feat/auth"));
+    }
+
+    const TYPING: &str = "Error: The person is typing; try again after a pause; nothing was done.";
+
+    fn open_existing(fake: &FakeRex) -> Result<()> {
+        fake.backend().create_session(
+            &SessionName::new("repo", "feat/auth"),
+            Path::new("/unused"),
+            "fish",
+        )
+    }
+
+    #[test]
+    fn select_retries_while_the_person_is_typing() {
+        let fake = FakeRex::new(EXISTING, APP, "unix:///test.sock", false);
+        fake.fail_selects(&[TYPING, TYPING]);
+        open_existing(&fake).unwrap();
+        assert_eq!(fake.selects(), 3);
+    }
+
+    #[test]
+    fn select_does_not_retry_other_refusals_or_blame_remote_control() {
+        let fake = FakeRex::new(EXISTING, APP, "unix:///test.sock", false);
+        fake.fail_selects(&["Error: A dialog is open; nothing was done."]);
+        let error = format!("{:#}", open_existing(&fake).unwrap_err());
+        assert_eq!(fake.selects(), 1);
+        assert!(error.contains("A dialog is open"), "{error}");
+        assert!(!error.contains("Remote Control"), "{error}");
+    }
+
+    #[test]
+    fn select_failure_without_refusal_suggests_remote_control() {
+        let fake = FakeRex::new(EXISTING, APP, "unix:///test.sock", false);
+        fake.fail_selects(&["Error: remote control is disabled"]);
+        let error = format!("{:#}", open_existing(&fake).unwrap_err());
+        assert_eq!(fake.selects(), 1);
+        assert!(error.contains("enable Remote Control"), "{error}");
     }
 
     #[test]
