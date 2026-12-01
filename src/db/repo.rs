@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{Connection, Row, params};
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -40,6 +40,10 @@ impl FromStr for RepoStatus {
 }
 
 #[derive(Debug, Clone)]
+#[expect(
+    dead_code,
+    reason = "mirrors a full `repos` row; some columns are not read yet"
+)]
 pub struct Repo {
     pub id: i64,
     pub name: String,

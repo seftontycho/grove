@@ -1,8 +1,8 @@
 use anyhow::Result;
-use tabled::settings::object::Rows;
-use tabled::settings::style::Style;
 use tabled::settings::Alignment;
 use tabled::settings::Modify;
+use tabled::settings::object::Rows;
+use tabled::settings::style::Style;
 use tabled::{Table, Tabled};
 
 use crate::db::{Db, Repo, RepoFilter};

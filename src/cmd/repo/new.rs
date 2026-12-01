@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 use crate::cmd::clone::select_directory;
 use crate::config::Config;
@@ -9,12 +9,7 @@ use crate::git;
 const DEFAULT_BRANCH: &str = "master";
 
 pub fn new(db: &Db, config: &Config, name: &str, dir: Option<&str>) -> Result<()> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.contains('/')
-        || name.contains('\\')
-    {
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') {
         bail!(
             "Invalid repository name '{name}': must not be empty, '.', '..', \
              or contain path separators"

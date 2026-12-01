@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -165,7 +165,10 @@ pub fn migrate_to_container(repo_path: &Path) -> Result<()> {
 
     let staging = parent.join(format!("{}.grove-migrate-tmp", name.to_string_lossy()));
     if staging.exists() {
-        bail!("Migration staging path already exists: {}", staging.display());
+        bail!(
+            "Migration staging path already exists: {}",
+            staging.display()
+        );
     }
 
     // Enumerate worktrees before moving anything — their registrations point
@@ -246,7 +249,10 @@ fn relocate_worktree(container: &Path, bare: &Path, branch: &str, rel: &Path) ->
     // same path relative to the (now nested) bare repo.
     let tangled = bare.join(rel);
     if !tangled.join("HEAD").is_file() {
-        bail!("{} is not a recognizable legacy worktree", tangled.display());
+        bail!(
+            "{} is not a recognizable legacy worktree",
+            tangled.display()
+        );
     }
 
     let new_checkout = container.join(branch);
@@ -388,9 +394,7 @@ pub fn clone_bare(url: &str, parent_dir: &Path) -> Result<CloneResult> {
     // If HEAD is detached (unusual but possible for sources without a
     // symbolic HEAD), there is no "default branch" to preserve; skip the
     // cleanup entirely rather than failing the clone.
-    if let Ok(default_branch) =
-        run_git_capture(&["symbolic-ref", "--short", "HEAD"], &bare)
-    {
+    if let Ok(default_branch) = run_git_capture(&["symbolic-ref", "--short", "HEAD"], &bare) {
         let default_ref = format!("refs/heads/{default_branch}");
         let heads = run_git_capture(
             &["for-each-ref", "--format=%(refname)", "refs/heads/"],
@@ -498,18 +502,18 @@ fn parse_worktree_list(output: &str) -> Result<Vec<Worktree>> {
         } else if line == "locked" || line.starts_with("locked ") {
             // Porcelain emits `locked` alone or `locked <reason>`.
             locked = true;
-        } else if line.is_empty() {
-            if let Some(p) = path.take() {
-                worktrees.push(Worktree {
-                    path: p,
-                    head: std::mem::take(&mut head),
-                    branch: branch.take(),
-                    is_bare,
-                    locked,
-                });
-                is_bare = false;
-                locked = false;
-            }
+        } else if line.is_empty()
+            && let Some(p) = path.take()
+        {
+            worktrees.push(Worktree {
+                path: p,
+                head: std::mem::take(&mut head),
+                branch: branch.take(),
+                is_bare,
+                locked,
+            });
+            is_bare = false;
+            locked = false;
         }
     }
 
@@ -979,7 +983,13 @@ mod tests {
         // A registered worktree under a nested branch name → `debug/` parent.
         let nested = container.join("debug").join("feat");
         run_git(
-            &["worktree", "add", "-B", "debug/feat", nested.to_str().unwrap()],
+            &[
+                "worktree",
+                "add",
+                "-B",
+                "debug/feat",
+                nested.to_str().unwrap(),
+            ],
             &bare,
         )
         .unwrap();
@@ -1061,14 +1071,12 @@ mod tests {
             trees.iter().any(|t| !t.is_bare && t.path.ends_with("feat")),
             "relocated worktree 'feat' should be listed"
         );
-        let head_branch =
-            run_git_capture(&["rev-parse", "--abbrev-ref", "HEAD"], &feat).unwrap();
+        let head_branch = run_git_capture(&["rev-parse", "--abbrev-ref", "HEAD"], &feat).unwrap();
         assert_eq!(head_branch, "feat");
 
         // Branches are preserved.
         let bare = repo.join(".bare");
-        let branches =
-            run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
+        let branches = run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
         assert!(branches.lines().any(|b| b == "master"));
         assert!(branches.lines().any(|b| b == "feat"));
     }
@@ -1107,11 +1115,14 @@ mod tests {
         init_bare_at(&source, "master").unwrap();
 
         // Add feat + fix to source.
-        let master_commit =
-            run_git_capture(&["rev-parse", "refs/heads/master"], &source).unwrap();
+        let master_commit = run_git_capture(&["rev-parse", "refs/heads/master"], &source).unwrap();
         for branch in ["feat", "fix"] {
             run_git(
-                &["update-ref", &format!("refs/heads/{branch}"), &master_commit],
+                &[
+                    "update-ref",
+                    &format!("refs/heads/{branch}"),
+                    &master_commit,
+                ],
                 &source,
             )
             .unwrap();
@@ -1136,10 +1147,8 @@ mod tests {
         assert!(remotes.lines().any(|r| r == "origin/master"));
 
         // Default branch should have upstream set so git pull/push work.
-        let remote_cfg =
-            run_git_capture(&["config", "branch.master.remote"], &bare).unwrap();
-        let merge_cfg =
-            run_git_capture(&["config", "branch.master.merge"], &bare).unwrap();
+        let remote_cfg = run_git_capture(&["config", "branch.master.remote"], &bare).unwrap();
+        let merge_cfg = run_git_capture(&["config", "branch.master.merge"], &bare).unwrap();
         assert_eq!(remote_cfg, "origin");
         assert_eq!(merge_cfg, "refs/heads/master");
     }
@@ -1156,9 +1165,11 @@ mod tests {
         // `/private/var/folders/...`, so compare canonical forms.
         let wt = wt.canonicalize().unwrap();
         let trees = worktree_list(&container).unwrap();
-        assert!(trees
-            .iter()
-            .any(|t| t.path.canonicalize().ok() == Some(wt.clone()) && !t.is_bare));
+        assert!(
+            trees
+                .iter()
+                .any(|t| t.path.canonicalize().ok() == Some(wt.clone()) && !t.is_bare)
+        );
     }
 
     #[test]
@@ -1181,11 +1192,8 @@ mod tests {
     fn seed_branch(bare: &Path, parent_branch: &str, branch: &str, msg: &str) -> String {
         let empty_tree =
             run_git_capture(&["hash-object", "-w", "-t", "tree", "--stdin"], bare).unwrap();
-        let parent = run_git_capture(
-            &["rev-parse", &format!("refs/heads/{parent_branch}")],
-            bare,
-        )
-        .unwrap();
+        let parent =
+            run_git_capture(&["rev-parse", &format!("refs/heads/{parent_branch}")], bare).unwrap();
         let commit = run_git_capture(
             &[
                 "-c",
@@ -1276,8 +1284,7 @@ mod tests {
         assert_eq!(wt, container.join("shiny"));
 
         let bare = container.join(".bare");
-        let branches =
-            run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
+        let branches = run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
         assert!(branches.lines().any(|b| b == "shiny"));
 
         // No upstream config: brand-new branch should not track anything.
@@ -1346,12 +1353,7 @@ mod tests {
 
         // Add a second remote.
         run_git(
-            &[
-                "remote",
-                "add",
-                "upstream",
-                source.to_str().unwrap(),
-            ],
+            &["remote", "add", "upstream", source.to_str().unwrap()],
             &bare,
         )
         .unwrap();
@@ -1369,8 +1371,7 @@ mod tests {
 
         // Add two more local branches via plumbing.
         let bare = container.join(".bare");
-        let master_commit =
-            run_git_capture(&["rev-parse", "refs/heads/master"], &bare).unwrap();
+        let master_commit = run_git_capture(&["rev-parse", "refs/heads/master"], &bare).unwrap();
         for name in ["feat", "fix/typo"] {
             let refname = format!("refs/heads/{name}");
             run_git(&["update-ref", &refname, master_commit.as_str()], &bare).unwrap();
@@ -1406,8 +1407,7 @@ mod tests {
         // fetch_all should bring the new branch into the clone.
         fetch_all(&cloned.path).unwrap();
 
-        let after =
-            run_git_capture(&["branch", "-r", "--format=%(refname:short)"], &bare).unwrap();
+        let after = run_git_capture(&["branch", "-r", "--format=%(refname:short)"], &bare).unwrap();
         assert!(
             after.lines().any(|b| b == "origin/feat"),
             "fetch_all should pull origin/feat\nactual: {after}"
@@ -1570,7 +1570,11 @@ branch refs/heads/feat
 
         // That commit lands on the remote's master (the "merge"); refresh refs
         // and advance local master too, so feat is merged to both base and HEAD.
-        run_git(&["push", "origin", &format!("{b}:refs/heads/master")], &bare).unwrap();
+        run_git(
+            &["push", "origin", &format!("{b}:refs/heads/master")],
+            &bare,
+        )
+        .unwrap();
         run_git(&["update-ref", "refs/heads/master", &b], &bare).unwrap();
         fetch_all(&cloned.path).unwrap();
 
@@ -1596,8 +1600,7 @@ branch refs/heads/feat
         assert!(delete_branch(&container, "feat", false).is_err());
         assert!(delete_branch(&container, "feat", true).is_ok());
 
-        let branches =
-            run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
+        let branches = run_git_capture(&["branch", "--format=%(refname:short)"], &bare).unwrap();
         assert!(!branches.lines().any(|b| b == "feat"));
     }
 }
